@@ -1,0 +1,80 @@
+.staff-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding-bottom: 18px;
+  margin-bottom: 18px;
+  border-bottom: 1px solid var(--line);
+}
+
+.staff-tabs, .staff-menu-numbers {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.staff-tabs { flex-wrap: wrap; }
+.staff-tabs .chip { min-height: 36px; }
+.staff-menu-numbers > label { flex: 1 1 0; min-width: 0; }
+
+.staff-menu-layout {
+  display: grid;
+  align-items: start;
+  grid-template-columns: minmax(240px, 300px) minmax(0, 1fr);
+  gap: 16px;
+}
+
+.staff-menu-form, .staff-menu-list { padding: 18px; }
+.staff-menu-form h3, .staff-menu-list h3 { margin: 0 0 12px; }
+.staff-menu-form fieldset { min-width: 0; border: 0; padding: 0; margin: 0; }
+.staff-menu-form fieldset > .button { width: 100%; }
+.staff-menu-form label, .staff-stock-form label { font-size: 12px; }
+.staff-menu-form select {
+  width: 100%;
+  min-height: 42px;
+  padding: 8px 12px;
+  border: 1px solid #dce1d5;
+  border-radius: 7px;
+  background: #fbfcf8;
+  color: var(--ink);
+  font: inherit;
+}
+
+.staff-menu-row {
+  display: grid;
+  grid-template-columns: minmax(110px, 1fr) auto;
+  align-items: center;
+  column-gap: 12px;
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+}
+
+.staff-menu-row:last-child { padding-bottom: 0; }
+.staff-menu-row h4 { margin: 0 0 3px; overflow-wrap: anywhere; }
+.staff-menu-row p { margin: 0; color: #53674f; }
+.staff-stock-form { display: flex; align-items: flex-end; gap: 8px; }
+.staff-stock-form label { margin: 0; width: 112px; }
+.staff-stock-form > .button { flex: 0 0 auto; width: auto; margin: 0; padding-inline: 12px; white-space: nowrap; }
+
+.staff-history-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 255px), 1fr));
+  align-items: start;
+  gap: 14px;
+}
+
+.staff-history-card { padding: 16px; }
+.staff-history-card .history-top { align-items: flex-start; flex-wrap: wrap; gap: 6px 10px; }
+.staff-history-card .history-top h3 { margin: 0; }
+.staff-history-card .order-total { margin: 0; }
+.staff-history-grid > .pickup-empty { grid-column: 1 / -1; }
+
+@media (max-width: 760px) {
+  .staff-menu-layout { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 375px) {
+  .staff-menu-row { grid-template-columns: 1fr; row-gap: 8px; }
+}

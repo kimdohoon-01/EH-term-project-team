@@ -1,1 +1,14 @@
-[{"name":"아메리카노","price":3500,"stock":30},{"name":"카페라떼","price":4200,"stock":20},{"name":"바닐라라떼","price":4800,"stock":15},{"name":"말차라떼","price":5000,"stock":12},{"name":"레몬에이드","price":4500,"stock":15},{"name":"초코쿠키","price":2800,"stock":10}]
+[
+  {"name":"아메리카노","price":3500,"stock":30},
+  {"name":"카페라떼","price":4200,"stock":20},
+  {"name":"바닐라라떼","price":4800,"stock":15},
+  {"name":"말차라떼","price":5000,"stock":12},
+  {"name":"레몬에이드","price":4500,"stock":15},
+  {"name":"초코쿠키","price":2800,"stock":10},
+  {"name":"콜드브루","price":4300,"stock":18},
+  {"name":"카라멜 마키아토","price":5200,"stock":16},
+  {"name":"초콜릿 라떼","price":4800,"stock":14},
+  {"name":"딸기 라떼","price":5500,"stock":14},
+  {"name":"버터 크루아상","price":3500,"stock":12},
+  {"name":"바스크 치즈케이크","price":6200,"stock":8}
+]

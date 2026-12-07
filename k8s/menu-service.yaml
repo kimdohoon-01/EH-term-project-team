@@ -32,6 +32,13 @@ spec:
             - name: http
               containerPort: 8080
           env:
+            - name: REQUIRE_MENU_KEY
+              value: "true"
+            - name: INTERNAL_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: orderandgo-internal
+                  key: api-key
             - name: DB_URL
               value: jdbc:mysql://menu-db:3306/cafe_menu
             - name: DB_USER

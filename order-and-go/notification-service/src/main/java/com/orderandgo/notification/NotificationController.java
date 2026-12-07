@@ -14,14 +14,26 @@ import org.springframework.web.bind.annotation.*;
 public class NotificationController {
     private final JdbcTemplate db;
     public NotificationController(JdbcTemplate db){this.db=db;}
+    private record NotificationCopy(String title, String message) {}
+
     @PostMapping
     public Map<String,Boolean> create(@Valid @RequestBody NotificationRequest r) {
-        if(!Set.of("CONFIRMED","CANCELLED").contains(r.status())) throw new ApiException(400,"INVALID_STATUS","최종 주문 상태만 알림을 생성합니다.");
-        boolean confirmed=r.status().equals("CONFIRMED");
-        try {db.update("INSERT INTO notifications(id,event_id,user_id,order_id,title,message,created_at) VALUES(?,?,?,?,?,?,?)",
-            UUID.randomUUID().toString(),r.eventId(),r.userId(),r.orderId(),confirmed?"주문이 확정되었어요":"주문이 취소되었어요",
-            confirmed?"카페에서 주문을 확인했어요. 주문 내역을 확인해 주세요.":"주문이 취소되었어요. 사유는 주문 내역에서 확인할 수 있어요.",Instant.now().toString());}
-        catch(DuplicateKeyException alreadyDelivered) { /* 재전송은 중복 알림을 만들지 않는다. */ }
+        var copy = switch (r.status()) {
+            case "CONFIRMED" -> new NotificationCopy(
+                "주문이 확정되었어요", "카페에서 주문을 확인했어요. 주문 내역을 확인해 주세요.");
+            case "CANCELLED" -> new NotificationCopy(
+                "주문이 취소되었어요", "주문이 취소되었어요. 사유는 주문 내역에서 확인할 수 있어요.");
+            case "READY_FOR_PICKUP" -> new NotificationCopy(
+                "픽업 준비가 완료됐어요", "주문하신 메뉴가 준비됐어요. 매장에서 받아 가세요.");
+            default -> throw new ApiException(400, "INVALID_STATUS", "알림을 만들 수 없는 주문 상태입니다.");
+        };
+        try {
+            db.update("INSERT INTO notifications(id,event_id,user_id,order_id,title,message,created_at) VALUES(?,?,?,?,?,?,?)",
+                UUID.randomUUID().toString(), r.eventId(), r.userId(), r.orderId(), copy.title(), copy.message(),
+                Instant.now().toString());
+        } catch (DuplicateKeyException alreadyDelivered) {
+            // 재전송은 중복 알림을 만들지 않는다.
+        }
         return Map.of("accepted",true);
     }
     @GetMapping

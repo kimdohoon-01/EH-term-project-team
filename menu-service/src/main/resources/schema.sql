@@ -6,6 +6,12 @@ CREATE TABLE IF NOT EXISTS menu_items (
     active BOOLEAN NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS menu_item_categories (
+    menu_id BIGINT PRIMARY KEY,
+    category VARCHAR(16) NOT NULL,
+    FOREIGN KEY (menu_id) REFERENCES menu_items(id)
+);
+
 CREATE TABLE IF NOT EXISTS stock_reservations (
     order_id VARCHAR(64) PRIMARY KEY,
     status VARCHAR(12) NOT NULL CHECK (status IN ('RESERVED', 'RELEASED'))

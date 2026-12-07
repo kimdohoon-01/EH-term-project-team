@@ -10,7 +10,11 @@ import org.springframework.test.web.servlet.MockMvc;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-@SpringBootTest(properties = "spring.datasource.url=jdbc:h2:mem:payment-test;MODE=MySQL")
+@SpringBootTest(properties = {
+        "spring.datasource.url=jdbc:h2:mem:payment-test;MODE=MySQL",
+        "app.internal-key=payment-test-internal",
+        "app.toss-secret-key="
+})
 @AutoConfigureMockMvc
 class PaymentApiTest {
     @Autowired
@@ -38,6 +42,18 @@ class PaymentApiTest {
         pay("retry", 4000, "SUCCESS").andExpect(status().isOk()).andExpect(jsonPath("$.status").value("FAILED"));
         pay("retry", 5000, "SUCCESS").andExpect(status().isConflict());
         pay("invalid", 0, "SUCCESS").andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void tossApprovalRequiresInternalAccessAndConfiguredTestKey() throws Exception {
+        String body = """
+                {"orderId":"fixture-order","amount":6500,"paymentKey":"fixture-key"}
+                """;
+        mvc.perform(post("/internal/toss/confirm").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/internal/toss/confirm").header("X-Internal-Key", "payment-test-internal")
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isServiceUnavailable());
     }
 
     private org.springframework.test.web.servlet.ResultActions pay(String orderId, long amount, String simulation)

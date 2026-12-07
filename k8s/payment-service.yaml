@@ -41,6 +41,17 @@ spec:
                 secretKeyRef:
                   name: payment-db-credentials
                   key: password
+            - name: INTERNAL_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: orderandgo-internal
+                  key: api-key
+            - name: TOSS_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: orderandgo-toss-test
+                  key: secret-key
+                  optional: true
           startupProbe:
             tcpSocket:
               port: http
