@@ -16,3 +16,9 @@ CREATE TABLE IF NOT EXISTS order_backends (
  order_id VARCHAR(36) PRIMARY KEY, backend VARCHAR(30) NOT NULL,
  FOREIGN KEY (order_id) REFERENCES cafe_orders(id)
 );
+
+CREATE TABLE IF NOT EXISTS toss_checkout (
+ order_id VARCHAR(36) PRIMARY KEY,
+ payment_key VARCHAR(200) CHARACTER SET ascii COLLATE ascii_bin UNIQUE NOT NULL,
+ FOREIGN KEY (order_id) REFERENCES cafe_orders(id)
+) ENGINE=InnoDB;

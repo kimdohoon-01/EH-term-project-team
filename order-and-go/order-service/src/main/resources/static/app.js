@@ -1,6 +1,6 @@
 'use strict';
 const $ = id => document.getElementById(id);
-const state = {menus:[],cart:new Map(),category:'ALL',tab:'menu',user:null,token:sessionStorage.getItem('og-token'),register:false,busy:false,testPayments:false};
+const state = {menus:[],cart:new Map(),category:'ALL',tab:'menu',user:null,token:sessionStorage.getItem('og-token'),register:false,busy:false,tossClientKey:null};
 const money = value => Number(value).toLocaleString('ko-KR');
 const date = value => new Date(value).toLocaleString('ko-KR',{month:'long',day:'numeric',hour:'2-digit',minute:'2-digit'});
 const node = (tag,cls,text) => {const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e;};
@@ -13,11 +13,199 @@ async function api(path,options={}) {
   if(!response.ok){const error=new Error(body.message||'요청을 처리할 수 없습니다.');error.status=response.status;throw error;}
   return body;
 }
-function art(menu){
-  const box=node('div','menu-art');box.dataset.id=menu.id;
-  // 고정된 SVG만 HTML로 넣고, 외부에서 받은 메뉴명은 textContent로 표시한다.
-  box.innerHTML=menu.category==='DESSERT'?'<svg viewBox="0 0 120 120" aria-hidden="true"><ellipse cx="61" cy="99" rx="37" ry="6" fill="#6d4b2c" opacity=".1"/><circle cx="60" cy="60" r="38" fill="currentColor"/><circle cx="57" cy="57" r="33" fill="#d1a775"/><g fill="#634b39"><rect x="40" y="38" width="10" height="9" rx="2" transform="rotate(20 45 42)"/><rect x="64" y="30" width="8" height="10" rx="2" transform="rotate(-17 68 35)"/><rect x="69" y="54" width="11" height="8" rx="2"/><rect x="41" y="64" width="9" height="10" rx="2" transform="rotate(-20 45 70)"/><rect x="62" y="79" width="9" height="8" rx="2"/></g></svg>':'<svg viewBox="0 0 120 120" aria-hidden="true"><ellipse cx="60" cy="106" rx="29" ry="5" fill="#655944" opacity=".1"/><path d="M31 26h58l-7 72q-22 10-44 0z" fill="currentColor"/><path d="M34 41h52l-4 44H38z" fill="#f6f1e1" opacity=".9"/><path d="M29 24h62v9H29z" fill="#f8f6ec"/><ellipse cx="60" cy="23" rx="32" ry="6" fill="#e4e0d0"/><ellipse cx="60" cy="22" rx="25" ry="3" fill="#6a5140"/><path d="M66 22l8-18" stroke="#b1b898" stroke-width="4"/><circle cx="60" cy="64" r="13" fill="#375640"/><text x="59" y="70" font-family="Georgia,serif" font-size="19" text-anchor="middle" fill="#f1efd4">o.</text></svg>';
-  box.append(node('span','stock-tag',menu.stock>0?'남은 수량 '+menu.stock:'SOLD OUT'));return box;
+
+let tossSdk;
+let tossReturn = readTossReturn();
+const tossOrderPath = id => '/orders/' + encodeURIComponent(id);
+
+function readTossReturn() {
+  const page = new URL(window.location.href);
+  const type = page.searchParams.get('toss');
+  if (type === null) return null;
+
+  const id = page.searchParams.get(type === 'fail' ? 'checkoutId' : 'orderId');
+  const paymentKey = page.searchParams.get('paymentKey');
+  const rawAmount = page.searchParams.get('amount');
+  const amount = Number(rawAmount);
+  page.search = '';
+  history.replaceState(history.state, '', page);
+
+  if (!id || !/^[a-zA-Z0-9_=-]{6,64}$/.test(id)) return {type:'invalid'};
+  if (type === 'fail') return {type, id};
+  if (type === 'success' && paymentKey && paymentKey.length <= 200 && rawAmount &&
+      /^\d+$/.test(rawAmount) && Number.isSafeInteger(amount) && amount > 0) {
+    return {type, id, paymentKey, amount};
+  }
+  return {type:'invalid'};
+}
+
+function loadTossSdk() {
+  if (typeof window.TossPayments === 'function') return Promise.resolve(window.TossPayments);
+  if (!tossSdk) {
+    tossSdk = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = 'https://js.tosspayments.com/v2/standard';
+      script.async = true;
+      const timer = setTimeout(fail, 10000);
+
+      function fail() {
+        clearTimeout(timer);
+        script.remove();
+        reject(new Error('결제창을 불러오지 못했어요. 인터넷 연결을 확인해 주세요.'));
+      }
+
+      script.addEventListener('error', fail, {once:true});
+      script.addEventListener('load', () => {
+        if (typeof window.TossPayments !== 'function') return fail();
+        clearTimeout(timer);
+        resolve(window.TossPayments);
+      }, {once:true});
+      document.head.append(script);
+    }).catch(error => {
+      tossSdk = undefined;
+      throw error;
+    });
+  }
+  return tossSdk;
+}
+
+async function openTossCheckout(order) {
+  const key = state.tossClientKey;
+  const customerKey = state.user?.id;
+  if (!key || !customerKey || !Number.isSafeInteger(order.total) || order.total <= 0) {
+    throw new Error('결제를 시작할 수 없어요.');
+  }
+  const TossPayments = await loadTossSdk();
+  const successUrl = new URL('/?toss=success', window.location.origin);
+  const failUrl = new URL('/?toss=fail', window.location.origin);
+  failUrl.searchParams.set('checkoutId', order.id);
+  try {
+    await TossPayments(key).payment({customerKey}).requestPayment({
+      method:'CARD',
+      amount:{currency:'KRW', value:order.total},
+      orderId:order.id,
+      orderName:'오더앤고 주문',
+      successUrl:successUrl.href,
+      failUrl:failUrl.href,
+      windowTarget:'self'
+    });
+  } catch {
+    throw new Error('결제창을 열지 못했어요. 주문 내역에서 다시 열 수 있어요.');
+  }
+}
+
+function showPaymentNotice(message) {
+  const notice = $('payment-notice');
+  notice.textContent = message;
+  notice.hidden = !message;
+}
+
+async function confirmTossReturn() {
+  if (!tossReturn || state.busy) return;
+  showTab('orders');
+  if (tossReturn.type === 'invalid') {
+    tossReturn = null;
+    showPaymentNotice('결제 결과를 읽지 못했어요. 주문 상태를 확인해 주세요.');
+    return;
+  }
+  if (!state.user) {
+    showPaymentNotice('결제 결과를 확인하려면 주문한 계정으로 로그인해 주세요.');
+    openAuth();
+    return;
+  }
+
+  const result = tossReturn;
+  state.busy = true;
+  $('retry-toss-result').hidden = true;
+  showPaymentNotice('결제 결과를 확인하고 있어요.');
+  try {
+    const confirming = result.type === 'success';
+    const order = await api(tossOrderPath(result.id) + (confirming ? '/toss/confirm' : '/toss/cancel'), {
+      method:'POST',
+      ...(confirming ? {body:JSON.stringify({paymentKey:result.paymentKey, amount:result.amount})} : {})
+    });
+    tossReturn = null;
+    showPaymentNotice(order.message);
+  } catch (error) {
+    if (error.status === 401) {
+      showPaymentNotice('세션이 만료됐어요. 주문한 계정으로 로그인해 주세요.');
+      openAuth();
+    } else if (!error.status || error.status >= 500 || error.status === 429) {
+      showPaymentNotice('결제 결과를 확인 중이에요. 새 주문을 만들기 전에 다시 확인해 주세요.');
+      $('retry-toss-result').hidden = false;
+    } else {
+      tossReturn = null;
+      showPaymentNotice(error.message);
+    }
+  } finally {
+    state.busy = false;
+    await refreshOrderScreen();
+  }
+}
+
+async function updateTossOrder(id, cancel) {
+  if (!state.user || state.busy) return;
+  state.busy = true;
+  showPaymentNotice(cancel ? '결제를 취소하고 있어요.' : '결제창을 열고 있어요.');
+  try {
+    const path = tossOrderPath(id);
+    const order = cancel
+      ? await api(path + '/toss/cancel', {method:'POST'})
+      : await api(path);
+    if (!cancel && order.status === 'AWAITING_TOSS') await openTossCheckout(order);
+    else showPaymentNotice(order.message);
+  } catch (error) {
+    showPaymentNotice(error.message);
+  } finally {
+    state.busy = false;
+    await refreshOrderScreen();
+  }
+}
+
+async function refreshOrderScreen() {
+  renderCart();
+  await Promise.allSettled([loadPrivate(), loadMenus()]);
+}
+const menuPresentation = new Map([
+  ['아메리카노', {photo:'americano', category:'COFFEE'}],
+  ['카페라떼', {photo:'cafe-latte', category:'COFFEE'}],
+  ['바닐라라떼', {photo:'vanilla-latte', category:'COFFEE'}],
+  ['말차라떼', {photo:'matcha-latte', category:'NON_COFFEE'}],
+  ['레몬에이드', {photo:'lemon-ade', category:'NON_COFFEE'}],
+  ['초코쿠키', {photo:'choco-cookie', category:'DESSERT'}],
+  ['콜드브루', {photo:'cold-brew', category:'COFFEE'}],
+  ['카라멜마키아토', {photo:'caramel-macchiato', category:'COFFEE'}],
+  ['초콜릿라떼', {photo:'chocolate-latte', category:'NON_COFFEE'}],
+  ['딸기라떼', {photo:'strawberry-latte', category:'NON_COFFEE'}],
+  ['버터크루아상', {photo:'butter-croissant', category:'DESSERT'}],
+  ['바스크치즈케이크', {photo:'basque-cheesecake', category:'DESSERT'}]
+]);
+
+function presentationFor(menu) {
+  // Database IDs depend on registration order. Match the menu name across local databases.
+  return menuPresentation.get(menu.name.normalize('NFC').replace(/\s+/g, ''));
+}
+
+function menuImage(menu, photo) {
+  const box = node('div', 'menu-art');
+  const placeholder = node('span', 'menu-image-placeholder', '사진 준비 중');
+
+  if (photo) {
+    const image = node('img', 'menu-photo');
+    image.alt = '';
+    image.loading = 'lazy';
+    image.decoding = 'async';
+    image.width = 720;
+    image.height = 480;
+    image.addEventListener('error', () => image.replaceWith(placeholder), {once:true});
+    image.src = '/menu-photos/' + photo + '.jpg';
+    box.append(image);
+  } else {
+    box.append(placeholder);
+  }
+
+  if (menu.stock === 0) box.append(node('span', 'stock-tag', '품절'));
+  return box;
 }
 let menuRequest = 0;
 let menuSnapshot = null;
@@ -51,8 +239,18 @@ async function loadMenus() {
 function locked(){return state.busy||Boolean(pending());}
 function renderMenus(){
   const root=$('menu-list');root.replaceChildren();
-  for(const menu of state.menus.filter(m=>state.category==='ALL'||m.category===state.category)){
-    const card=node('article','menu-card');card.append(art(menu));const info=node('div','menu-info');info.append(node('h3','',menu.name),node('p','',menu.description));
+  for(const menu of state.menus) {
+    const presentation = presentationFor(menu);
+    const category = menu.category && menu.category !== 'MENU'
+      ? menu.category
+      : presentation?.category;
+    if (state.category !== 'ALL' && state.category !== category) continue;
+
+    const card = node('article', 'menu-card');
+    card.append(menuImage(menu, presentation?.photo));
+    const info = node('div', 'menu-info');
+    info.append(node('h3', '', menu.name));
+    if (menu.description) info.append(node('p', '', menu.description));
     const bottom=node('div','menu-bottom');bottom.append(node('span','price',money(menu.price)+'원'));
     const add=action('+','add',()=>changeCart(menu.id,1));add.setAttribute('aria-label',menu.name+' 담기');add.disabled=menu.stock===0||locked();bottom.append(add);info.append(bottom);card.append(info);root.append(card);
   }
@@ -75,36 +273,79 @@ function renderCart(){
   }
   if(!count){const empty=node('div','empty-cart');empty.append(node('span','','♧'),document.createTextNode('아직 담긴 메뉴가 없어요.'));root.append(empty);}
   $('cart-count').textContent=count;$('cart-total').replaceChildren(document.createTextNode(money(total)),node('span','','원'));
-  $('checkout').disabled=state.busy||(!count&&!pending());$('checkout').textContent=state.busy?'주문을 처리하고 있어요…':pending()?'이전 주문 결과 다시 확인':!count?'메뉴를 담아주세요':!state.user?'로그인하고 주문하기':money(total)+'원 주문하기';
-  $('decline-payment').disabled=locked();
+  const checkout = $('checkout');
+  checkout.disabled = state.busy || (!count && !pending());
+  checkout.textContent = state.busy ? '주문을 처리하고 있어요…'
+    : pending() ? '이전 주문 결과 다시 확인'
+    : !count ? '메뉴를 담아주세요'
+    : !state.user ? '로그인하고 결제'
+    : '결제';
   if(pending())$('checkout-message').textContent='이전 요청의 결과를 확인해 주세요. 같은 주문이 중복 생성되지 않도록 다시 확인합니다.';
 }
 async function checkout(){
   if(!state.user){openAuth();return;}if(state.busy)return;
-  const request=pending()||{key:crypto.randomUUID(),body:{items:[...state.cart].map(([menuId,quantity])=>({menuId,quantity})),paymentMethod:$('decline-payment').checked?'TEST_DECLINE':'CARD'}};
+  const paymentMethod = state.tossClientKey ? 'TOSS_TEST' : 'CARD';
+  const request=pending()||{key:crypto.randomUUID(),body:{items:[...state.cart].map(([menuId,quantity])=>({menuId,quantity})),paymentMethod}};
   if(!request.body.items.length)return;setPending(request);state.busy=true;renderMenus();renderCart();$('checkout-message').textContent='재고 확인 후 결제를 진행하고 있어요.';
   try{
     const order=await api('/orders',{method:'POST',headers:{'Idempotency-Key':request.key},body:JSON.stringify(request.body)});
     setPending(null);if(order.status!=='CANCELLED')state.cart.clear();$('checkout-message').textContent=order.message;toast(order.message);if(order.status!=='CANCELLED')showTab('orders');
-    await loadMenus();await loadPrivate();
+    if (order.status === 'AWAITING_TOSS') {
+      showPaymentNotice('결제창을 열고 있어요.');
+      try { await openTossCheckout(order); }
+      catch (error) { showPaymentNotice(error.message); }
+    }
   }catch(error){
     if(error.status && error.status<500)setPending(null);
     $('checkout-message').textContent=error.message||'연결이 끊겼어요. 같은 주문 결과를 다시 확인해 주세요.';toast($('checkout-message').textContent);
-  }finally{state.busy=false;renderMenus();renderCart();}
+  }finally{state.busy=false;renderMenus();await refreshOrderScreen();}
 }
 function showTab(tab){state.tab=tab;for(const name of ['menu','orders','notifications'])$(name+'-panel').hidden=name!==tab;$('hero').hidden=tab!=='menu';document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab));if(tab!=='menu')loadPrivate().catch(e=>toast(e.message));}
-const statusNames={CREATED:'주문 접수 중',STOCK_PENDING:'재고 확인 중',STOCK_RESERVED:'재고 확보',PAYMENT_PENDING:'결제 확인 중',CONFIRMED:'주문 확정',CANCEL_PENDING:'재고 복구 중',CANCELLED:'주문 취소',LEGACY_REVIEW:'이전 주문 확인 필요'};
+const statusNames = {
+  CREATED:'주문 접수 중',
+  STOCK_PENDING:'재고 확인 중',
+  STOCK_RESERVED:'재고 확보',
+  PAYMENT_PENDING:'결제 확인 중',
+  AWAITING_TOSS:'결제 대기',
+  TOSS_CONFIRMING:'결제 확인 중',
+  CONFIRMED:'주문 확정',
+  PREPARING:'준비 중',
+  READY_FOR_PICKUP:'픽업 가능',
+  PICKED_UP:'수령 완료',
+  CANCEL_PENDING:'재고 복구 중',
+  CANCELLED:'주문 취소',
+  LEGACY_REVIEW:'이전 주문 확인 필요'
+};
+const statusStyles = {
+  CONFIRMED:'',
+  READY_FOR_PICKUP:'pickup-ready',
+  PICKED_UP:'pickup-complete',
+  CANCELLED:'cancelled'
+};
 function renderOrders(orders){
   const root=$('orders-list');root.replaceChildren();
   if(!orders.length){root.append(node('p','empty','아직 주문 내역이 없어요. 오늘의 첫 주문을 해보세요.'));return;}
   for(const order of orders){
-    const card=node('article','history-card'),top=node('div','history-top');top.append(node('time','',date(order.createdAt)),node('span','status '+(order.status==='CANCELLED'?'cancelled':order.status==='CONFIRMED'?'':'pending'),statusNames[order.status]||order.status));
-    card.append(top,node('h3','',order.items.map(i=>(i.name||i.menuId)+' × '+i.quantity).join(', ')),node('p','',order.message),node('p','order-total',money(order.total)+'원'),node('div','history-meta','주문번호 '+order.id.slice(0,8)));root.append(card);
+    const card=node('article','history-card'),top=node('div','history-top');top.append(node('time','',date(order.createdAt)),node('span','status '+(statusStyles[order.status] ?? 'pending'),statusNames[order.status]||order.status));
+    card.append(top,node('h3','',order.items.map(i=>(i.name||i.menuId)+' × '+i.quantity).join(', ')),node('p','',order.message),node('p','order-total',money(order.total)+'원'),node('div','history-meta','주문번호 '+order.id.slice(0,8)));
+    if (order.status === 'AWAITING_TOSS' && tossReturn?.id !== order.id) {
+      const buttons = node('div', 'payment-actions');
+      if (state.tossClientKey) {
+        const resume = action('결제 계속', 'button primary', () => updateTossOrder(order.id, false));
+        resume.disabled = state.busy;
+        buttons.append(resume);
+      }
+      const cancel = action('결제 취소', 'button outline', () => updateTossOrder(order.id, true));
+      cancel.disabled = state.busy;
+      buttons.append(cancel);
+      card.append(buttons);
+    }
+    root.append(card);
   }
 }
 function renderNotifications(notifications){
   const root=$('notification-list');root.replaceChildren();const unread=notifications.filter(n=>!n.read).length;$('unread').textContent=unread;$('unread').hidden=!unread;
-  if(!notifications.length){root.append(node('p','empty','주문 결과가 도착하면 여기에서 알려드릴게요.'));return;}
+  if(!notifications.length){root.append(node('p','empty','주문 결과와 픽업 준비 소식이 여기에 표시돼요.'));return;}
   for(const n of notifications){const card=node('article','history-card notification-card'+(n.read?'':' unread'));card.append(node('time','',date(n.createdAt)),node('h3','',n.title),node('p','',n.message),node('div','history-meta','주문번호 '+n.orderId.slice(0,8)));if(!n.read)card.append(action('읽음으로 표시','button outline',async()=>{try{await api('/notifications/'+encodeURIComponent(n.id)+'/read',{method:'PATCH'});await loadPrivate();}catch(e){toast(e.message);}}));root.append(card);}
 }
 async function loadPrivate(){
@@ -117,26 +358,185 @@ async function loadPrivate(){
 function openAuth(){if(!$('auth-dialog').open)$('auth-dialog').showModal();$('auth-error').textContent='';}
 function updateAccount(){$('account-button').textContent=state.user?state.user.name+'님 · 로그아웃':'로그인 / 회원가입';}
 function forgetLogin(){state.token=null;state.user=null;sessionStorage.removeItem('og-token');updateAccount();renderMenus();renderCart();loadPrivate();}
-function switchAuth(){state.register=!state.register;
+
+let postcodeSdk;
+let postcodeSearch = 0;
+function loadPostcodeSdk() {
+  if (typeof window.kakao?.Postcode === 'function') return Promise.resolve(window.kakao.Postcode);
+  if (!postcodeSdk) {
+    postcodeSdk = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = 'https://t1.kakaocdn.net/mapjsapi/bundle/postcode/prod/postcode.v2.js';
+      script.async = true;
+      const timer = setTimeout(failed, 12000);
+
+      function failed() {
+        clearTimeout(timer);
+        script.remove();
+        reject(new Error('카카오 주소 검색을 불러오지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요.'));
+      }
+
+      script.addEventListener('error', failed, {once:true});
+      script.addEventListener('load', () => {
+        if (typeof window.kakao?.Postcode !== 'function') {
+          failed();
+          return;
+        }
+        clearTimeout(timer);
+        resolve(window.kakao.Postcode);
+      }, {once:true});
+      document.head.append(script);
+    }).catch(error => {
+      postcodeSdk = undefined;
+      throw error;
+    });
+  }
+  return postcodeSdk;
+}
+
+function setPostcodeStatus(message) {
+  const status = $('postcode-status');
+  status.textContent = message;
+  status.hidden = !message;
+}
+
+async function showPostcodeSearch() {
+  const popup = $('postcode-dialog');
+  const frame = $('postcode-frame');
+  if (!popup.open) popup.showModal();
+  const request = ++postcodeSearch;
+  const current = () => popup.open && request === postcodeSearch;
+
+  frame.replaceChildren();
+  frame.hidden = true;
+  $('retry-postcode').hidden = true;
+  setPostcodeStatus('카카오 주소 검색을 불러오고 있어요.');
+
+  try {
+    const Postcode = await loadPostcodeSdk();
+    if (!current()) return;
+    frame.hidden = false;
+    new Postcode({
+      width:'100%',
+      height:'100%',
+      oncomplete(data) {
+        if (!current() || !state.register || !$('auth-dialog').open) return;
+        const selected = data.userSelectedType === 'J' ? data.jibunAddress : data.roadAddress;
+        const address = (selected || data.address || '').trim();
+        const postcode = data.zonecode;
+        if (address.length < 5 || address.length > 200 || !/^\d{5}$/.test(postcode)) {
+          setPostcodeStatus('이 주소를 입력할 수 없어요. 검색에서 다른 주소를 선택해 주세요.');
+          return;
+        }
+
+        if ($('auth-address').value !== address || $('auth-postcode').value !== postcode) {
+          $('auth-address-detail').value = '';
+        }
+        $('auth-postcode').value = postcode;
+        $('auth-address').value = address;
+        $('auth-error').textContent = '';
+        popup.close();
+        $('auth-address-detail').focus();
+      }
+    }).embed(frame, {autoClose:false});
+    setPostcodeStatus('');
+  } catch (error) {
+    if (!current()) return;
+    frame.hidden = true;
+    setPostcodeStatus(error.message);
+    $('retry-postcode').hidden = false;
+  }
+}
+
+$('search-address').addEventListener('click', showPostcodeSearch);
+$('retry-postcode').addEventListener('click', showPostcodeSearch);
+$('close-postcode').addEventListener('click', () => $('postcode-dialog').close());
+$('postcode-dialog').addEventListener('close', () => {
+  if (!$('postcode-dialog').open) $('postcode-frame').replaceChildren();
+});
+
+function switchAuth() {
+  state.register=!state.register;
   for(const id of ['address-field','address-detail-field','confirm-field','password-help'])$(id).hidden=!state.register;
-  $('auth-address').required=state.register;$('auth-password-confirm').required=state.register;
+  $('auth-password-confirm').required=state.register;
   $('auth-address').disabled=!state.register;$('auth-address-detail').disabled=!state.register;$('auth-password-confirm').disabled=!state.register;
   $('auth-password-confirm').value='';
-  $('name-field').hidden=!state.register;$('auth-name').required=state.register;$('auth-password').minLength=state.register?8:1;$('auth-password').autocomplete=state.register?'new-password':'current-password';$('auth-title').textContent=state.register?'여유로운 하루의 시작':'다시 만나 반가워요';$('auth-subtitle').textContent=state.register?'오더앤고와 함께 첫 주문을 시작해 보세요.':'로그인하고 나만의 한 잔을 주문해 보세요.';$('auth-submit').textContent=state.register?'회원가입':'로그인';$('auth-switch-label').textContent=state.register?'이미 계정이 있나요?':'아직 계정이 없나요?';$('switch-auth').textContent=state.register?'로그인':'회원가입';$('auth-error').textContent='';}
+  $('name-field').hidden=!state.register;$('auth-name').required=state.register;
+  const identity = $('auth-email');
+  identity.type = state.register ? 'email' : 'text';
+  identity.placeholder = state.register ? 'you@example.com' : '';
+  $('auth-email-label').textContent = state.register ? '이메일' : '이메일 또는 관리자 아이디';
+  const password = $('auth-password');
+  password.minLength = state.register ? 8 : 1;
+  password.maxLength = state.register ? 72 : 128;
+  password.autocomplete = state.register ? 'new-password' : 'current-password';
+  $('auth-title').textContent=state.register?'여유로운 하루의 시작':'다시 만나 반가워요';
+  $('auth-subtitle').textContent=state.register?'오더앤고와 함께 첫 주문을 시작해 보세요.':'로그인하고 나만의 한 잔을 주문해 보세요.';
+  $('auth-submit').textContent=state.register?'회원가입':'로그인';
+  $('auth-switch-label').textContent=state.register?'이미 계정이 있나요?':'아직 계정이 없나요?';
+  $('switch-auth').textContent=state.register?'로그인':'회원가입';
+  $('auth-error').textContent='';
+}
 $('auth-form').addEventListener('submit',async event=>{
-  event.preventDefault();$('auth-submit').disabled=true;$('auth-error').textContent='';
-  try{const body={email:$('auth-email').value.trim(),password:$('auth-password').value};if(state.register){
+  event.preventDefault();
+  const registering = state.register;
+  $('auth-submit').disabled = true;
+  $('auth-error').textContent = '';
+  try {
+    const body={email:$('auth-email').value.trim(),password:$('auth-password').value};
+    if (registering) {
       if(!/^[!-~]{8,72}$/.test(body.password)||!/[A-Za-z]/.test(body.password)||!/[0-9]/.test(body.password)||!/[^A-Za-z0-9]/.test(body.password))throw new Error('비밀번호는 공백 없이 영문·숫자·특수문자를 포함한 8~72자로 입력해 주세요.');
       if(body.password!==$('auth-password-confirm').value)throw new Error('비밀번호 확인이 일치하지 않습니다.');
       body.name=$('auth-name').value.trim();body.address=$('auth-address').value.trim();body.addressDetail=$('auth-address-detail').value.trim();
-      if(body.address.length<5)throw new Error('기본주소를 5자 이상 입력해 주세요.');
-    }const result=await api('/auth/'+(state.register?'register':'login'),{method:'POST',body:JSON.stringify(body)});state.token=result.accessToken;state.user=result.user;sessionStorage.setItem('og-token',state.token);$('auth-dialog').close();$('auth-password').value='';$('auth-password-confirm').value='';$('auth-address').value='';$('auth-address-detail').value='';updateAccount();renderMenus();renderCart();await loadPrivate();toast(state.user.name+'님, 반가워요!');}
-  catch(error){$('auth-error').textContent=error.message;}finally{$('auth-submit').disabled=false;}
+      if(!body.address || !$('auth-postcode').value){
+        $('search-address').focus();
+        throw new Error('주소 검색에서 기본주소를 선택해 주세요.');
+      }
+    }
+    const result = await api(registering ? '/auth/register' : '/auth/login', {
+      method:'POST',
+      body:JSON.stringify(body)
+    });
+    if (!registering && result.staff === true) {
+      state.token = null;
+      state.user = null;
+      sessionStorage.removeItem('og-token');
+      $('auth-password').value = '';
+      window.location.assign('/pickup.html');
+      return;
+    }
+
+    state.token = result.accessToken;
+    state.user = result.user;
+    sessionStorage.setItem('og-token', state.token);
+    $('auth-dialog').close();
+    for (const id of ['auth-password','auth-password-confirm','auth-postcode','auth-address','auth-address-detail']) $(id).value = '';
+    updateAccount();
+    renderMenus();
+    renderCart();
+    await loadPrivate();
+    toast(state.user.name+'님, 반가워요!');
+    if (tossReturn) await confirmTossReturn();
+  } catch (error) {
+    $('auth-error').textContent=error.message;
+  } finally {
+    $('auth-submit').disabled=false;
+  }
 });
 $('account-button').addEventListener('click',async()=>{if(!state.user){openAuth();return;}try{await api('/auth/session',{method:'DELETE'});forgetLogin();toast('로그아웃했어요.');}catch(e){toast(e.message);}});
 $('close-auth').addEventListener('click',()=>$('auth-dialog').close());$('switch-auth').addEventListener('click',switchAuth);$('checkout').addEventListener('click',checkout);
+$('retry-toss-result').addEventListener('click', confirmTossReturn);
 document.querySelectorAll('[data-tab]').forEach(b=>b.addEventListener('click',()=>showTab(b.dataset.tab)));
-document.querySelectorAll('[data-category]').forEach(b=>b.addEventListener('click',()=>{state.category=b.dataset.category;document.querySelectorAll('[data-category]').forEach(c=>c.classList.toggle('active',c===b));renderMenus();}));
+const menuFilters = document.querySelectorAll('[data-category]');
+menuFilters.forEach(filter => filter.addEventListener('click', () => {
+  state.category = filter.dataset.category;
+  menuFilters.forEach(button => {
+    const selected = button === filter;
+    button.classList.toggle('active', selected);
+    button.setAttribute('aria-pressed', String(selected));
+  });
+  renderMenus();
+}));
 document.querySelectorAll('.refresh').forEach(b=>b.addEventListener('click',()=>loadPrivate().catch(e=>toast(e.message))));
 function refreshVisibleMenus() {
     if (!document.hidden && !state.busy) loadMenus().catch(() => {});
@@ -149,9 +549,22 @@ function refreshFromMenuEvent() {
 menuEvents?.addEventListener('open', refreshFromMenuEvent);
 menuEvents?.addEventListener('menu-changed', refreshFromMenuEvent);
 async function init(){
-  try{const config=await api('/config');state.testPayments=config.testPayments;$('test-panel').hidden=!config.testPayments;}catch{}
+  const page = new URL(window.location.href);
+  if (page.searchParams.get('login') === '1') {
+    if (state.register) switchAuth();
+    openAuth();
+    $('auth-email').focus();
+    page.searchParams.delete('login');
+    history.replaceState(history.state, '', page);
+  }
+  try{
+    const config=await api('/config');
+    const key=config.tossClientKey;
+    if(typeof key === 'string' && /^test_ck_[a-zA-Z0-9_-]+$/.test(key))state.tossClientKey=key;
+  }catch{}
   if(state.token){try{state.user=await api('/auth/me');}catch(e){if(e.status===401)forgetLogin();else toast(e.message);}}
   updateAccount();try{await loadMenus();}catch(e){$('menu-list').replaceChildren(node('p','empty',e.message));}renderCart();await loadPrivate();
+  if (tossReturn) await confirmTossReturn();
   setInterval(()=>{
     if (!menuEvents || menuEvents.readyState !== EventSource.OPEN) refreshVisibleMenus();
     if(!document.hidden&&state.user)loadPrivate().catch(()=>{});

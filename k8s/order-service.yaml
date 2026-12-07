@@ -58,6 +58,18 @@ spec:
                 secretKeyRef:
                   name: orderandgo-internal
                   key: api-key
+            - name: STAFF_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: orderandgo-staff
+                  key: access-key
+                  optional: true
+            - name: TOSS_CLIENT_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: orderandgo-toss-test
+                  key: client-key
+                  optional: true
             - name: USER_SERVICE_URL
               value: http://user-service:8080
             - name: MENU_SERVICE_URL

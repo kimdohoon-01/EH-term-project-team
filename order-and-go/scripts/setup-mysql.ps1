@@ -58,7 +58,7 @@ try{
     if($process.ExitCode -ne 0){throw $safeError}
     $account=$result|ConvertFrom-Json
     $protectedPassword=ConvertTo-SecureString $account.password -AsPlainText -Force | ConvertFrom-SecureString
-    $config=@{schemaVersion=3;host=$DbHost;port=$Port;username=$account.username;protectedPassword=$protectedPassword}
+    $config=@{schemaVersion=4;host=$DbHost;port=$Port;username=$account.username;protectedPassword=$protectedPassword}
     if(Test-Path -LiteralPath $configPath){Copy-Item -LiteralPath $configPath -Destination ($configPath+'.backup-'+(Get-Date -Format yyyyMMddHHmmss))}; $config|ConvertTo-Json|Set-Content -LiteralPath $configPath -Encoding UTF8
     $account=$null;$result=$null
 }finally{if($process){$process.Dispose()}}

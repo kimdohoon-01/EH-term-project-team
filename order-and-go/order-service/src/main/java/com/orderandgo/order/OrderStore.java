@@ -21,8 +21,8 @@ public class OrderStore {
         var lines=db.query("SELECT * FROM order_lines WHERE order_id=? ORDER BY menu_id",
             (rs,n)->new OrderLine(rs.getString("menu_id"),rs.getString("name"),rs.getInt("price"),rs.getInt("quantity")),id);
         String status=(String)r.get("STATUS"),message=(String)r.get("MESSAGE");
-        if(!Set.of("CONFIRMED","CANCELLED").contains(status) && !currentBackend(id)) {
-            status="LEGACY_REVIEW";message="이전 테스트 서비스의 주문입니다. 기존 처리 결과를 확인해 주세요.";
+        if(!Set.of("CONFIRMED","CANCELLED","PREPARING","READY_FOR_PICKUP","PICKED_UP").contains(status) && !currentBackend(id)) {
+            status="LEGACY_REVIEW";message="이전 서비스의 주문입니다. 기존 처리 결과를 확인해 주세요.";
         }
         return new StoredOrder(id,(String)r.get("USER_ID"),(String)r.get("PAYMENT_METHOD"),(String)r.get("REQUEST_FINGERPRINT"),
             new OrderView(id,status,lines,((Number)r.get("TOTAL")).intValue(),message,(String)r.get("CREATED_AT"),(Boolean)r.get("NOTIFICATION_SENT")));
@@ -48,10 +48,65 @@ public class OrderStore {
         });
     }
     public void state(String id,String status,String message) {db.update("UPDATE cafe_orders SET status=?,message=? WHERE id=?",status,message,id);}
-    public void notified(String id) {db.update("UPDATE cafe_orders SET notification_sent=TRUE WHERE id=?",id);}
+    public boolean changeState(String id, String expected, String status, String message) {
+        return db.update("UPDATE cafe_orders SET status=?,message=? WHERE id=? AND status=?",
+            status, message, id, expected) == 1;
+    }
+    public boolean startTossConfirmation(String id, String paymentKey) {
+        return Boolean.TRUE.equals(tx.execute(transaction -> {
+            if (!changeState(id, "AWAITING_TOSS", "TOSS_CONFIRMING", "결제 승인 결과를 확인하고 있어요.")) {
+                return false;
+            }
+            db.update("INSERT INTO toss_checkout(order_id,payment_key) VALUES(?,?)", id, paymentKey);
+            return true;
+        }));
+    }
+    public Optional<String> tossPaymentKey(String id) {
+        return db.queryForList("SELECT payment_key FROM toss_checkout WHERE order_id=?", String.class, id)
+            .stream().findFirst();
+    }
+    public boolean advancePickup(String id, PickupStatus next) {
+        return db.update("""
+            UPDATE cafe_orders
+            SET status=?, message=?, notification_sent=CASE WHEN ? THEN FALSE ELSE notification_sent END
+            WHERE id=? AND status=?
+            """, next.name(), next.message, next == PickupStatus.READY_FOR_PICKUP, id, next.previousStatus) == 1;
+    }
+    public void notified(String id, String status) {
+        db.update("UPDATE cafe_orders SET notification_sent=TRUE WHERE id=? AND status=?", id, status);
+    }
     public List<OrderView> list(String userId) {
         return db.queryForList("SELECT id FROM cafe_orders WHERE user_id=? ORDER BY created_at DESC LIMIT 100",String.class,userId).stream().map(id->find(id).view()).toList();
     }
+    public List<OrderView> pickupQueue() {
+        return db.queryForList("""
+            SELECT id FROM cafe_orders WHERE status IN ('CONFIRMED','PREPARING','READY_FOR_PICKUP')
+            ORDER BY created_at, id LIMIT 100
+            """, String.class).stream().map(id -> find(id).view())
+            .filter(order -> Set.of("CONFIRMED", "PREPARING", "READY_FOR_PICKUP").contains(order.status()))
+            .toList();
+    }
+    public List<OrderView> orderHistory() {
+        return db.queryForList("SELECT id FROM cafe_orders ORDER BY created_at DESC, id DESC", String.class)
+            .stream().map(id -> find(id).view()).toList();
+    }
     private boolean currentBackend(String id) {return db.queryForObject("SELECT COUNT(*) FROM order_backends WHERE order_id=? AND backend='gyua-v1'",Integer.class,id)>0;}
-    public List<String> pending() {return db.queryForList("SELECT id FROM cafe_orders o WHERE (status NOT IN ('CONFIRMED','CANCELLED') AND EXISTS(SELECT 1 FROM order_backends b WHERE b.order_id=o.id AND b.backend='gyua-v1')) OR (status IN ('CONFIRMED','CANCELLED') AND notification_sent=FALSE) ORDER BY created_at LIMIT 30",String.class);}
+    public List<String> pending() {
+        return db.queryForList("""
+            SELECT id FROM cafe_orders o
+            WHERE (status IN ('CREATED','STOCK_PENDING','STOCK_RESERVED','PAYMENT_PENDING','CANCEL_PENDING')
+                   AND EXISTS(SELECT 1 FROM order_backends b WHERE b.order_id=o.id AND b.backend='gyua-v1'))
+               OR (status IN ('CONFIRMED','CANCELLED','PREPARING','READY_FOR_PICKUP','PICKED_UP')
+                   AND notification_sent=FALSE)
+            ORDER BY created_at LIMIT 30
+            """, String.class);
+    }
+    public List<String> pendingToss(Instant checkoutCutoff) {
+        return db.queryForList("""
+            SELECT id FROM cafe_orders
+            WHERE payment_method='TOSS_TEST'
+              AND (status='TOSS_CONFIRMING' OR (status='AWAITING_TOSS' AND created_at<=?))
+            ORDER BY CASE WHEN status='AWAITING_TOSS' THEN 0 ELSE 1 END, created_at LIMIT 30
+            """, String.class, checkoutCutoff.toString());
+    }
 }

@@ -33,6 +33,11 @@ CREATE TABLE IF NOT EXISTS order_backends (
  FOREIGN KEY (order_id) REFERENCES cafe_orders(id)
 );
 
+CREATE TABLE IF NOT EXISTS toss_checkout (
+ order_id VARCHAR(36) PRIMARY KEY,
+ payment_key VARCHAR(200) CHARACTER SET ascii COLLATE ascii_bin UNIQUE NOT NULL,
+ FOREIGN KEY (order_id) REFERENCES cafe_orders(id)
+) ENGINE=InnoDB;
 
 CREATE DATABASE IF NOT EXISTS orderandgo_notification CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;
 USE orderandgo_notification;
@@ -53,6 +58,11 @@ CREATE TABLE IF NOT EXISTS menu_items (
     active BOOLEAN NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS menu_item_categories (
+    menu_id BIGINT PRIMARY KEY,
+    category VARCHAR(16) NOT NULL,
+    FOREIGN KEY (menu_id) REFERENCES menu_items(id)
+);
 CREATE TABLE IF NOT EXISTS stock_reservations (
     order_id VARCHAR(64) PRIMARY KEY,
     status VARCHAR(12) NOT NULL CHECK (status IN ('RESERVED', 'RELEASED'))

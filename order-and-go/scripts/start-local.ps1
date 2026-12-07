@@ -21,16 +21,48 @@ function Get-HealthPath($name){
 }
 $modules=[ordered]@{'user-service'=8081;'notification-service'=8083;'order-service'=8080}
 if($Profile -eq 'local') { $modules['menu-service']=8082; $modules['payment-service']=8084 }
+$previousTossClientKey=$env:TOSS_CLIENT_KEY
+$previousTossSecretKey=$env:TOSS_SECRET_KEY
 foreach($port in $(if(!$BuildOnly){$modules.Values})) {
     if (Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue) {
         throw "Port $port is already in use. Stop this project with stop-local.cmd before rebuilding or restarting."
     }
 }
 if (!$SkipBuild) {
-    & (Join-Path $projectRoot '..\mvnw.cmd') -f (Join-Path $projectRoot '..\pom.xml') -P integration -B --no-transfer-progress "-Dmaven.repo.local=$mavenRepository" package
-    if ($LASTEXITCODE -ne 0) { throw 'Build or tests failed. Review the Maven output.' }
+    try {
+        $env:TOSS_CLIENT_KEY=$null
+        $env:TOSS_SECRET_KEY=$null
+        & (Join-Path $projectRoot '..\mvnw.cmd') -f (Join-Path $projectRoot '..\pom.xml') -P integration -B --no-transfer-progress "-Dmaven.repo.local=$mavenRepository" package
+        if ($LASTEXITCODE -ne 0) { throw 'Build or tests failed. Review the Maven output.' }
+    } finally {
+        $env:TOSS_CLIENT_KEY=$previousTossClientKey
+        $env:TOSS_SECRET_KEY=$previousTossSecretKey
+    }
 }
 if ($BuildOnly) { return }
+$tossConfigPath=Join-Path $projectRoot '.local\toss-test.json'
+$tossClientKey=$previousTossClientKey
+$tossSecretKey=$previousTossSecretKey
+if(!$tossClientKey -and !$tossSecretKey -and (Test-Path -LiteralPath $tossConfigPath)){
+    $protectedClient=$null
+    $protectedSecret=$null
+    try {
+        $tossConfig=Get-Content -LiteralPath $tossConfigPath -Raw | ConvertFrom-Json
+        $protectedClient=ConvertTo-SecureString $tossConfig.protectedClientKey
+        $protectedSecret=ConvertTo-SecureString $tossConfig.protectedSecretKey
+        $tossClientKey=[Net.NetworkCredential]::new('', $protectedClient).Password
+        $tossSecretKey=[Net.NetworkCredential]::new('', $protectedSecret).Password
+    } catch {
+        throw 'Cannot read the saved Toss Payments test keys for this Windows user. Run setup-toss-test.cmd again.'
+    } finally {
+        if($protectedClient){$protectedClient.Dispose()}
+        if($protectedSecret){$protectedSecret.Dispose()}
+    }
+}
+$tossEnabled=[bool]($tossClientKey -or $tossSecretKey)
+if($tossEnabled -and ($tossClientKey -cnotmatch '^test_ck_[A-Za-z0-9_-]+\z' -or $tossSecretKey -cnotmatch '^test_sk_[A-Za-z0-9_-]+\z')){
+    throw 'Set both Toss Payments individual test keys together (test_ck_... and test_sk_...) or run setup-toss-test.cmd. Live and widget keys are not accepted.'
+}
 $mysqlConfigPath=Join-Path $projectRoot '.local\mysql.json'
 if($Database -eq 'auto'){$Database=if(Test-Path -LiteralPath $mysqlConfigPath){'mysql'}else{'h2'}}
 $activeProfiles=$Profile
@@ -38,7 +70,7 @@ $mysqlConfig=$null
 if($Database -eq 'mysql'){
     if(!(Test-Path -LiteralPath $mysqlConfigPath)){throw 'Run setup-mysql.cmd once before using MySQL.'}
     $mysqlConfig=Get-Content -LiteralPath $mysqlConfigPath -Raw|ConvertFrom-Json
-    if($mysqlConfig.schemaVersion -ne 3){throw 'Run setup-mysql.cmd -Upgrade to add the registration address table.'}; $activeProfiles="$Profile,mysql"
+    if($mysqlConfig.schemaVersion -ne 4){throw 'Run setup-mysql.cmd -Upgrade to update the local database schema.'}; $activeProfiles="$Profile,mysql"
 }
 foreach($entry in $modules.GetEnumerator()) {
     if (Get-NetTCPConnection -State Listen -LocalPort $entry.Value -ErrorAction SilentlyContinue) {
@@ -48,6 +80,29 @@ foreach($entry in $modules.GetEnumerator()) {
     if (!(Test-Path -LiteralPath $jar)) { throw "Missing $jar. Start without -SkipBuild first." }
 }
 $logDir=Join-Path $projectRoot '.logs'
+$previousStaffKey=$env:STAFF_ACCESS_KEY
+$useLocalStaffKey=[string]::IsNullOrWhiteSpace($previousStaffKey)
+$staffKey=$previousStaffKey
+if($useLocalStaffKey){
+    $staffKeyFile=Join-Path $projectRoot '.local\staff-key'
+    if(Test-Path -LiteralPath $staffKeyFile){
+        try {
+            $secret=ConvertTo-SecureString ((Get-Content -LiteralPath $staffKeyFile -Raw).Trim())
+            $staffKey=[Net.NetworkCredential]::new('', $secret).Password
+        } catch {
+            throw 'Cannot read the saved staff code for this Windows user. Set STAFF_ACCESS_KEY to use a different code.'
+        }
+    } else {
+        $staffKey=[Guid]::NewGuid().ToString('N')
+        New-Item -ItemType Directory -Path (Split-Path $staffKeyFile) -Force | Out-Null
+        ConvertTo-SecureString $staffKey -AsPlainText -Force |
+            ConvertFrom-SecureString |
+            Set-Content -LiteralPath $staffKeyFile -Encoding ASCII
+    }
+}
+if($staffKey -cnotmatch '^[!-~]{10,128}$'){
+    throw 'STAFF_ACCESS_KEY must contain 10 to 128 printable ASCII characters with no spaces.'
+}
 New-Item -ItemType Directory -Path $logDir -Force | Out-Null
 $started=@()
 $previousMysqlEnv=@{}
@@ -62,7 +117,19 @@ try {
     foreach($entry in $modules.GetEnumerator()) {
         $name=$entry.Key
         $jar=[IO.Path]::GetFullPath((Join-Path $projectRoot (Get-JarPath $name)))
-        $proc=Start-Process -FilePath $javaExe -ArgumentList @('-jar',('"'+$jar+'"'),"--spring.profiles.active=$activeProfiles","--server.port=$($entry.Value)","--server.address=127.0.0.1") -WorkingDirectory $projectRoot -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $logDir "$name.log") -RedirectStandardError (Join-Path $logDir "$name.err.log")
+        if($name -eq 'order-service'){$env:STAFF_ACCESS_KEY=$staffKey}
+        $env:TOSS_CLIENT_KEY=if($name -eq 'order-service'){$tossClientKey}else{$null}
+        $env:TOSS_SECRET_KEY=if($name -eq 'payment-service'){$tossSecretKey}else{$null}
+        try {
+            $previousRequireMenuKey=$env:REQUIRE_MENU_KEY
+            if($name -eq 'menu-service'){$env:REQUIRE_MENU_KEY='true'}
+            $proc=Start-Process -FilePath $javaExe -ArgumentList @('-jar',('"'+$jar+'"'),"--spring.profiles.active=$activeProfiles","--server.port=$($entry.Value)","--server.address=127.0.0.1") -WorkingDirectory $projectRoot -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $logDir "$name.log") -RedirectStandardError (Join-Path $logDir "$name.err.log")
+        } finally {
+            $env:REQUIRE_MENU_KEY=$previousRequireMenuKey
+            if($name -eq 'order-service'){$env:STAFF_ACCESS_KEY=$previousStaffKey}
+            $env:TOSS_CLIENT_KEY=$previousTossClientKey
+            $env:TOSS_SECRET_KEY=$previousTossSecretKey
+        }
         $started+=@{id=$proc.Id;name=$name;jar=(Get-JarPath $name);started=$proc.StartTime.ToUniversalTime().ToString('o');startedTicks=$proc.StartTime.ToUniversalTime().Ticks.ToString()}
         $started | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $logDir 'processes.json') -Encoding UTF8
     }
@@ -82,6 +149,10 @@ try {
     Write-Host ''
     Write-Host 'ORDER & GO is ready: http://localhost:8080' -ForegroundColor Green
     Write-Host "Database: $Database"
+    if($tossEnabled){Write-Host 'Toss Payments: test mode only.'}
+    Write-Host 'Pickup staff: http://localhost:8080/pickup.html'
+    Write-Host 'Staff login ID: admin'
+    if($useLocalStaffKey){Write-Host "Local staff code: $staffKey"}
     Write-Host 'Stop all project services with stop-local.cmd.'
 } catch {
     foreach($item in $started) {

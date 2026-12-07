@@ -10,7 +10,11 @@ import org.springframework.test.web.servlet.MockMvc;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-@SpringBootTest(properties = "spring.datasource.url=jdbc:h2:mem:menu-test;MODE=MySQL")
+@SpringBootTest(properties = {
+        "spring.datasource.url=jdbc:h2:mem:menu-test;MODE=MySQL",
+        "app.require-menu-key=false",
+        "app.internal-key=stock-test-key"
+})
 @AutoConfigureMockMvc
 class StockApiTest {
     @Autowired
@@ -101,6 +105,31 @@ class StockApiTest {
         mvc.perform(get("/")).andExpect(status().isOk()).andExpect(forwardedUrl("index.html"));
         mvc.perform(get("/index.html")).andExpect(status().isOk())
                 .andExpect(content().contentTypeCompatibleWith("text/html"));
+    }
+
+    @Test
+    void staleStockEditDoesNotOverwriteAReservation() throws Exception {
+        long menuId = createMenu(5);
+        String stockPath = "/api/menus/" + menuId + "/stock";
+        mvc.perform(put("/api/stock/reservations/concurrent-edit").contentType(MediaType.APPLICATION_JSON)
+                        .content(items(menuId, 2)))
+                .andExpect(status().isOk());
+
+        mvc.perform(patch(stockPath).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"stock\":8,\"expectedStock\":3}"))
+                .andExpect(status().isForbidden());
+        mvc.perform(patch(stockPath).contentType(MediaType.APPLICATION_JSON)
+                        .header("X-Internal-Key", "stock-test-key")
+                        .content("{\"stock\":8,\"expectedStock\":5}"))
+                .andExpect(status().isConflict());
+        expectStock(menuId, 3);
+
+        mvc.perform(patch(stockPath).contentType(MediaType.APPLICATION_JSON)
+                        .header("X-Internal-Key", "stock-test-key")
+                        .content("{\"stock\":8,\"expectedStock\":3}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.stock").value(8))
+                .andExpect(jsonPath("$.price").value(4000));
     }
 
     private long createMenu(int stock) throws Exception {

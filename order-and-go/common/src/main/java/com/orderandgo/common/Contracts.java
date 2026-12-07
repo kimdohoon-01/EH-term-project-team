@@ -16,7 +16,10 @@ public final class Contracts {
     public record MenuItem(String id, String name, String category, String description, int price, long stock) {}
     public record CartItem(@NotBlank @Pattern(regexp="[1-9][0-9]{0,18}") String menuId, @Min(1) @Max(20) int quantity) {}
     public record OrderRequest(@NotEmpty @Size(max=20) List<@Valid CartItem> items,
-        @NotBlank @Pattern(regexp="CARD|TEST_DECLINE") String paymentMethod) {}
+        @NotBlank @Pattern(regexp="CARD|TEST_DECLINE|TOSS_TEST") String paymentMethod) {}
+    public record TossConfirmRequest(@NotBlank @Pattern(regexp="[!-~]{1,200}") String paymentKey,
+        @NotNull @Positive Integer amount) {}
+    public record TossConfirmResult(String orderId, int amount, String status, String paymentKey) {}
     public record OrderLine(String menuId, String name, int price, int quantity) {}
     public record ReserveRequest(@NotBlank String orderId, @NotEmpty @Size(max=20) List<@Valid CartItem> items) {}
     public record Reservation(String orderId, String status, List<OrderLine> items, int total) {}
