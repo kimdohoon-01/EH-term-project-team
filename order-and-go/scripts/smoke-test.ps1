@@ -103,17 +103,23 @@ try{
     $staffCookies=$staffSession.Cookies.GetCookies([Uri]'http://127.0.0.1:19080/shop/api/staff/orders')
     Assert-That (@($staffCookies | Where-Object HttpOnly).Count -gt 0) 'admin login sets an HttpOnly session cookie'
     Assert-That ((Request '/staff/session' -session $staffSession).staff -eq $true) 'admin cookie authenticates the staff session'
-    $menuRegistration=@{name='Smoke Tea';category='NON_COFFEE';price=4100;stock=5}
+    $menuRegistration=@{name='Smoke Tea';category='NON_COFFEE';price=4100;stock=5;description='A fresh introduction for the smoke fixture.'}
     Expect-Status {Request '/staff/menus' 'POST' $menuRegistration $auth} 403 'customer cannot register menu'
     Expect-Status {Request '/staff/orders/history' 'GET' $null $auth} 403 'customer cannot read full order history'
     $newMenu=Request '/staff/menus' 'POST' $menuRegistration -session $staffSession
     $staffMenus=Request '/staff/menus' -session $staffSession
     Assert-That (@($staffMenus|Where-Object {$_.id -eq $newMenu.id -and $_.stock -eq 5}).Count -eq 1) 'new menu appears in staff inventory'
     Assert-That (@((Request '/menus')|Where-Object {$_.id -eq $newMenu.id -and $_.category -eq 'NON_COFFEE'}).Count -eq 1) 'new menu appears in the customer category'
+    Assert-That (@((Request '/menus')|Where-Object {$_.id -eq $newMenu.id -and $_.description -eq $menuRegistration.description}).Count -eq 1) 'menu introduction persists and reaches customer'
     $stockPath="/staff/menus/$($newMenu.id)/stock"
     Expect-Status {Request $stockPath 'PATCH' @{stock=7;expectedStock=5} $auth} 403 'customer cannot change stock'
     Assert-That ((Request $stockPath 'PATCH' @{stock=7;expectedStock=5} -session $staffSession).stock -eq 7) 'staff updates available stock'
     Expect-Status {Request $stockPath 'PATCH' @{stock=4;expectedStock=5} -session $staffSession} 409 'stale stock count does not overwrite current stock'
+    $archivePath="/staff/menus/$($newMenu.id)"
+    Expect-Status {Request $archivePath 'DELETE' $null $auth} 403 'customer cannot remove a menu'
+    Request $archivePath 'DELETE' -session $staffSession | Out-Null
+    Assert-That (@((Request '/menus')|Where-Object {$_.id -eq $newMenu.id}).Count -eq 0) 'archived menu disappears from the customer menu'
+    Assert-That (@((Request '/staff/menus' -session $staffSession)|Where-Object {$_.id -eq $newMenu.id -and !$_.active -and $_.stock -eq 7}).Count -eq 1) 'archived menu retains inventory in staff records'
     $pickup="/staff/orders/$($paid.id)/pickup"
     Expect-Status {Request '/staff/orders' 'GET' $null $otherAuth} 403 'customer token does not grant staff access'
     Expect-Status {Request $pickup 'PATCH' @{status='PREPARING'} $auth} 403 'customer cannot modify pickup status'

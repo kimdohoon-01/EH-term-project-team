@@ -74,6 +74,13 @@ public class StaffPickupController {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(remote.updateStock(id, update));
     }
 
+    @DeleteMapping("/menus/{id}")
+    public ResponseEntity<Void> removeMenu(HttpServletRequest request, @PathVariable long id) {
+        staff.requireStaff(request);
+        remote.removeMenu(id);
+        return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
+    }
+
     @PatchMapping("/orders/{id}/pickup")
     public ResponseEntity<OrderView> update(HttpServletRequest request,
                                             @PathVariable String id, @Valid @RequestBody PickupUpdate update) {

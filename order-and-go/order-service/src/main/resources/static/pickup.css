@@ -31,7 +31,7 @@
 .staff-menu-form fieldset { min-width: 0; border: 0; padding: 0; margin: 0; }
 .staff-menu-form fieldset > .button { width: 100%; }
 .staff-menu-form label, .staff-stock-form label { font-size: 12px; }
-.staff-menu-form select {
+.staff-menu-form select,.staff-menu-form textarea {
   width: 100%;
   min-height: 42px;
   padding: 8px 12px;
@@ -41,6 +41,8 @@
   color: var(--ink);
   font: inherit;
 }
+.staff-menu-form textarea{resize:vertical;min-height:65px}
+.staff-menu-description{margin-top:5px!important;overflow-wrap:anywhere}
 
 .staff-menu-row {
   display: grid;
@@ -54,7 +56,7 @@
 .staff-menu-row:last-child { padding-bottom: 0; }
 .staff-menu-row h4 { margin: 0 0 3px; overflow-wrap: anywhere; }
 .staff-menu-row p { margin: 0; color: #53674f; }
-.staff-stock-form { display: flex; align-items: flex-end; gap: 8px; }
+.staff-stock-form { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 8px; }
 .staff-stock-form label { margin: 0; width: 112px; }
 .staff-stock-form > .button { flex: 0 0 auto; width: auto; margin: 0; padding-inline: 12px; white-space: nowrap; }
 
@@ -75,6 +77,6 @@
   .staff-menu-layout { grid-template-columns: 1fr; }
 }
 
-@media (max-width: 375px) {
+@media (max-width: 900px) {
   .staff-menu-row { grid-template-columns: 1fr; row-gap: 8px; }
 }

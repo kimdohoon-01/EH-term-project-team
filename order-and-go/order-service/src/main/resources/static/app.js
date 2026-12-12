@@ -1,6 +1,6 @@
 'use strict';
 const $ = id => document.getElementById(id);
-const state = {menus:[],cart:new Map(),category:'ALL',tab:'menu',user:null,token:sessionStorage.getItem('og-token'),register:false,busy:false,tossClientKey:null};
+const state = {menus:[],cart:new Map(),category:'ALL',tab:'menu',user:null,token:sessionStorage.getItem('og-token'),register:false,busy:false,tossClientKey:null,demoPayment:false};
 const money = value => Number(value).toLocaleString('ko-KR');
 const date = value => new Date(value).toLocaleString('ko-KR',{month:'long',day:'numeric',hour:'2-digit',minute:'2-digit'});
 const node = (tag,cls,text) => {const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e;};
@@ -274,6 +274,7 @@ function renderCart(){
   if(!count){const empty=node('div','empty-cart');empty.append(node('span','','♧'),document.createTextNode('아직 담긴 메뉴가 없어요.'));root.append(empty);}
   $('cart-count').textContent=count;$('cart-total').replaceChildren(document.createTextNode(money(total)),node('span','','원'));
   const checkout = $('checkout');
+  $('demo-payment-result').disabled = state.busy || Boolean(pending());
   checkout.disabled = state.busy || (!count && !pending());
   checkout.textContent = state.busy ? '주문을 처리하고 있어요…'
     : pending() ? '이전 주문 결과 다시 확인'
@@ -284,7 +285,7 @@ function renderCart(){
 }
 async function checkout(){
   if(!state.user){openAuth();return;}if(state.busy)return;
-  const paymentMethod = state.tossClientKey ? 'TOSS_TEST' : 'CARD';
+  const paymentMethod = state.demoPayment ? $('demo-payment-result').value : state.tossClientKey ? 'TOSS_TEST' : 'CARD';
   const request=pending()||{key:crypto.randomUUID(),body:{items:[...state.cart].map(([menuId,quantity])=>({menuId,quantity})),paymentMethod}};
   if(!request.body.items.length)return;setPending(request);state.busy=true;renderMenus();renderCart();$('checkout-message').textContent='재고 확인 후 결제를 진행하고 있어요.';
   try{
@@ -300,7 +301,99 @@ async function checkout(){
     $('checkout-message').textContent=error.message||'연결이 끊겼어요. 같은 주문 결과를 다시 확인해 주세요.';toast($('checkout-message').textContent);
   }finally{state.busy=false;renderMenus();await refreshOrderScreen();}
 }
-function showTab(tab){state.tab=tab;for(const name of ['menu','orders','notifications'])$(name+'-panel').hidden=name!==tab;$('hero').hidden=tab!=='menu';document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab));if(tab!=='menu')loadPrivate().catch(e=>toast(e.message));}
+const customerViews = {menu:'메뉴', orders:'주문 내역', notifications:'알림', ai:'AI 도우미'};
+function customerViewFromUrl(){
+  const view=new URL(location.href).searchParams.get('view');
+  return Object.hasOwn(customerViews,view)?view:'menu';
+}
+function showTab(tab, updateUrl=true){
+  if(!Object.hasOwn(customerViews,tab))return;
+  state.tab=tab;
+  for(const name of Object.keys(customerViews))$(name+'-panel').hidden=name!==tab;
+  $('hero').hidden=tab!=='menu';
+  document.querySelectorAll('[data-tab]').forEach(b=>{
+    const selected=b.dataset.tab===tab;
+    b.classList.toggle('active',selected);
+    b.setAttribute('aria-pressed',String(selected));
+  });
+  if(updateUrl&&customerViewFromUrl()!==tab){
+    const page=new URL(location.href);
+    if(tab==='menu')page.searchParams.delete('view');else page.searchParams.set('view',tab);
+    history.pushState(null,'',page);
+  }
+  document.title=customerViews[tab]+' · 오더앤고';
+  if(tab==='orders'||tab==='notifications')loadPrivate().catch(e=>toast(e.message));
+  if(tab==='ai')refreshAiStatus();
+}
+let customerAiMode='MENU', customerAiBusy=false;
+const customerAiLabels={
+  MENU:{label:'취향을 알려주세요',placeholder:'달지 않은 커피를 마시고 싶어요.',button:'추천받기'},
+  CHAT:{label:'카페에 대해 물어보세요',placeholder:'주문하고 나면 어떻게 픽업하나요?',button:'질문하기'},
+  PAIR:{label:'어떤 조합이 좋을까요?',placeholder:'커피와 함께 먹기 좋은 디저트를 골라줘.',button:'조합 추천받기'}
+};
+async function refreshAiStatus(){
+  const badge=$('customer-ai-status');
+  try{
+    const status=await api('/ai/status');
+    badge.textContent=status.ready?'Gemma 3 · 연결됨':status.configured?'Gemma 준비 중':'Gemma 연결 안 됨';
+    badge.classList.toggle('ready',status.ready);
+    $('customer-ai-submit').disabled=customerAiBusy||!status.ready;
+  }catch{
+    badge.textContent='Gemma 연결 안 됨';badge.classList.remove('ready');
+    $('customer-ai-submit').disabled=true;
+  }
+}
+function setCustomerAiMode(mode){
+  customerAiMode=mode;
+  const label=customerAiLabels[mode];
+  document.querySelectorAll('[data-customer-ai]').forEach(btn=>{
+    const selected=btn.dataset.customerAi===mode;btn.classList.toggle('active',selected);btn.setAttribute('aria-pressed',String(selected));
+  });
+  $('customer-ai-question-label').textContent=label.label;
+  $('customer-ai-message').placeholder=label.placeholder;
+  $('customer-ai-message').required=mode==='CHAT';
+  $('customer-ai-budget-label').hidden=$('customer-ai-budget').hidden=mode==='CHAT';
+  $('customer-ai-submit').textContent=label.button;
+}
+function aiFacts(container,facts){
+  container.replaceChildren(...facts.map(f=>{const item=node('div','ai-fact');item.append(node('span','',f.label),node('strong','',f.value));return item;}));
+}
+document.querySelectorAll('[data-customer-ai]').forEach(btn=>btn.addEventListener('click',()=>setCustomerAiMode(btn.dataset.customerAi)));
+$('customer-ai-form').addEventListener('submit',async event=>{
+  event.preventDefault();if(customerAiBusy)return;
+  customerAiBusy=true;
+  $('customer-ai-submit').disabled=true;
+  document.querySelectorAll('[data-customer-ai]').forEach(btn=>btn.disabled=true);
+  $('customer-ai-answer').textContent='Gemma가 생각하고 있어요…';
+  $('customer-ai-meta').textContent='실시간 메뉴 확인 중';
+  $('customer-ai-facts').replaceChildren();$('customer-ai-menus').replaceChildren();
+  try{
+    const budget=$('customer-ai-budget').value;
+    const result=await api('/ai/customer',{method:'POST',body:JSON.stringify({mode:customerAiMode,
+      message:$('customer-ai-message').value,budget:customerAiMode==='CHAT'||!budget?null:Number(budget),cartIds:[...state.cart.keys()]})});
+    $('customer-ai-answer').textContent=result.answer;
+    $('customer-ai-meta').textContent=result.model+' · 실제 생성 답변';
+    aiFacts($('customer-ai-facts'),result.facts);
+    for(const menu of result.menus){
+      const row=node('div','ai-menu-result');
+      const info=node('div');info.append(node('strong','',menu.name),node('p','',money(menu.price)+'원 · 재고 '+menu.stock+'개'));
+      row.append(info,action('담기','button outline',async()=>{
+        await loadMenus().catch(()=>{});
+        if(!state.menus.some(m=>m.id===menu.id&&m.stock>0)){toast('현재 판매 가능한 메뉴가 아니에요.');return;}
+        changeCart(menu.id,1);toast(menu.name+'을 담았어요.');
+      }));$('customer-ai-menus').append(row);
+    }
+    if(result.menus.length>1)$('customer-ai-menus').append(action('조합 담고 주문하기','button primary',async()=>{
+      await loadMenus().catch(()=>{});
+      if(!result.menus.every(m=>state.menus.some(item=>item.id===m.id&&item.stock>0))){toast('재고가 바뀌었어요. 다시 추천받아 주세요.');return;}
+      for(const menu of result.menus)if(!state.cart.has(menu.id))changeCart(menu.id,1);
+      showTab('menu');
+    }));
+  }catch(error){$('customer-ai-answer').textContent=error.message;$('customer-ai-meta').textContent='답변을 받지 못했어요.';}
+  finally{
+    customerAiBusy=false;document.querySelectorAll('[data-customer-ai]').forEach(btn=>btn.disabled=false);refreshAiStatus();
+  }
+});
 const statusNames = {
   CREATED:'주문 접수 중',
   STOCK_PENDING:'재고 확인 중',
@@ -527,6 +620,7 @@ $('account-button').addEventListener('click',async()=>{if(!state.user){openAuth(
 $('close-auth').addEventListener('click',()=>$('auth-dialog').close());$('switch-auth').addEventListener('click',switchAuth);$('checkout').addEventListener('click',checkout);
 $('retry-toss-result').addEventListener('click', confirmTossReturn);
 document.querySelectorAll('[data-tab]').forEach(b=>b.addEventListener('click',()=>showTab(b.dataset.tab)));
+window.addEventListener('popstate',()=>showTab(customerViewFromUrl(),false));
 const menuFilters = document.querySelectorAll('[data-category]');
 menuFilters.forEach(filter => filter.addEventListener('click', () => {
   state.category = filter.dataset.category;
@@ -549,6 +643,7 @@ function refreshFromMenuEvent() {
 menuEvents?.addEventListener('open', refreshFromMenuEvent);
 menuEvents?.addEventListener('menu-changed', refreshFromMenuEvent);
 async function init(){
+  showTab(customerViewFromUrl(),false);
   const page = new URL(window.location.href);
   if (page.searchParams.get('login') === '1') {
     if (state.register) switchAuth();
@@ -559,6 +654,8 @@ async function init(){
   }
   try{
     const config=await api('/config');
+    state.demoPayment=config.testPayments===true&&page.searchParams.get('demo')==='1';
+    $('demo-payment').hidden=!state.demoPayment;
     const key=config.tossClientKey;
     if(typeof key === 'string' && /^test_ck_[a-zA-Z0-9_-]+$/.test(key))state.tossClientKey=key;
   }catch{}
@@ -568,6 +665,7 @@ async function init(){
   setInterval(()=>{
     if (!menuEvents || menuEvents.readyState !== EventSource.OPEN) refreshVisibleMenus();
     if(!document.hidden&&state.user)loadPrivate().catch(()=>{});
+    if(!document.hidden&&state.tab==='ai'&&!customerAiBusy)refreshAiStatus();
   },5000);
 }
 init().catch(e=>toast(e.message));

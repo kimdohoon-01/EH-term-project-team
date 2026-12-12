@@ -12,6 +12,12 @@ CREATE TABLE IF NOT EXISTS menu_item_categories (
     FOREIGN KEY (menu_id) REFERENCES menu_items(id)
 );
 
+CREATE TABLE IF NOT EXISTS menu_item_descriptions (
+    menu_id BIGINT PRIMARY KEY,
+    description VARCHAR(300) NOT NULL,
+    FOREIGN KEY (menu_id) REFERENCES menu_items(id)
+);
+
 CREATE TABLE IF NOT EXISTS stock_reservations (
     order_id VARCHAR(64) PRIMARY KEY,
     status VARCHAR(12) NOT NULL CHECK (status IN ('RESERVED', 'RELEASED'))

@@ -90,6 +90,23 @@ public class OrderStore {
         return db.queryForList("SELECT id FROM cafe_orders ORDER BY created_at DESC, id DESC", String.class)
             .stream().map(id -> find(id).view()).toList();
     }
+    public record SoldItem(String menuId, String name, long quantity, long amount) {}
+    public record SalesSummary(long orderCount, long total, long cancelled, List<SoldItem> items) {}
+    public SalesSummary salesSince(Instant cutoff) {
+        String since = cutoff.toString();
+        String paid = "status IN ('CONFIRMED','PREPARING','READY_FOR_PICKUP','PICKED_UP')";
+        long[] totals = db.queryForObject("SELECT COUNT(*) AS n, COALESCE(SUM(total),0) AS amount FROM cafe_orders WHERE created_at >= ? AND " + paid,
+            (rs, n) -> new long[]{rs.getLong("n"), rs.getLong("amount")}, since);
+        long cancelled = db.queryForObject("SELECT COUNT(*) FROM cafe_orders WHERE created_at >= ? AND status='CANCELLED'", Long.class, since);
+        List<SoldItem> items = db.query("""
+            SELECT l.menu_id, l.name, SUM(l.quantity) AS units, SUM(CAST(l.price AS DECIMAL(18,0))*l.quantity) AS amount
+            FROM order_lines l JOIN cafe_orders o ON o.id=l.order_id
+            WHERE o.created_at >= ? AND o.status IN ('CONFIRMED','PREPARING','READY_FOR_PICKUP','PICKED_UP')
+            GROUP BY l.menu_id,l.name ORDER BY units DESC,l.menu_id
+            """,
+            (rs, n) -> new SoldItem(rs.getString("menu_id"), rs.getString("name"), rs.getLong("units"), rs.getLong("amount")), since);
+        return new SalesSummary(totals[0], totals[1], cancelled, items);
+    }
     private boolean currentBackend(String id) {return db.queryForObject("SELECT COUNT(*) FROM order_backends WHERE order_id=? AND backend='gyua-v1'",Integer.class,id)>0;}
     public List<String> pending() {
         return db.queryForList("""

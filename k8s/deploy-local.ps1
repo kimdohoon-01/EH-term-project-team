@@ -38,6 +38,7 @@ foreach ($database in $databases) {
     }
 }
 Initialize-Secret 'orderandgo-internal' @{ 'api-key' = [guid]::NewGuid().ToString('N') }
+Initialize-Secret 'orderandgo-staff' @{ 'access-key' = [guid]::NewGuid().ToString('N') }
 
 foreach ($database in $databases) {
     Invoke-Kubectl -n $projectNamespace apply -f (Join-Path $PSScriptRoot "$database.yaml")
@@ -50,5 +51,6 @@ Invoke-Kubectl apply -k $PSScriptRoot
 foreach ($deployment in $apps) {
     Invoke-Kubectl -n $projectNamespace rollout status "deployment/$deployment" --timeout=180s
 }
+Invoke-Kubectl -n $projectNamespace rollout status deployment/gemma-ai --timeout=1200s
 Invoke-Kubectl -n $projectNamespace wait '--for=jsonpath={.status.loadBalancer.ingress}' service/cafe-gateway --timeout=120s
 Invoke-Kubectl -n $projectNamespace get 'pods,services,pvc'

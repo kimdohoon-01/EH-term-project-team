@@ -35,7 +35,7 @@ public class RemoteServices {
     public List<MenuItem> menus() {
         return menuList("/api/menus").stream().filter(PeerMenu::active)
             .map(menu -> new MenuItem(Long.toString(menu.id()), menu.name(),
-                menu.category() == null ? "MENU" : menu.category(), "", menu.price(), menu.stock()))
+                menu.category() == null ? "MENU" : menu.category(), menu.description()==null ? "" : menu.description(), menu.price(), menu.stock()))
             .toList();
     }
     public List<PeerMenu> staffMenus() {
@@ -48,6 +48,13 @@ public class RemoteServices {
     }
     public PeerMenu registerMenu(MenuRegistration menu) {
         return menus.post().uri("/api/menus").body(menu).retrieve().body(PeerMenu.class);
+    }
+    public void removeMenu(long id) {
+        try {
+            menus.delete().uri("/api/menus/{id}", id).retrieve().toBodilessEntity();
+        } catch (HttpClientErrorException.NotFound e) {
+            throw new ApiException(404, "MENU_NOT_FOUND", "메뉴를 찾을 수 없어요.");
+        }
     }
     public PeerMenu updateStock(long id, StockUpdate update) {
         try {
@@ -110,11 +117,12 @@ public class RemoteServices {
         };
         return new PaymentResult(r.orderId(),status,null);
     }
-    public record PeerMenu(long id,String name,int price,long stock,boolean active,String category) {}
+    public record PeerMenu(long id,String name,int price,long stock,boolean active,String category,String description) {}
     public record MenuRegistration(@NotBlank @Size(max = 80) String name,
                                    @Pattern(regexp = "COFFEE|NON_COFFEE|DESSERT|MENU") String category,
                                    @NotNull @Min(1) @Max(1_000_000) Integer price,
-                                   @NotNull @Min(0) @Max(1_000_000) Integer stock) {}
+                                   @NotNull @Min(0) @Max(1_000_000) Integer stock,
+                                   @Size(max=300) String description) {}
     public record StockUpdate(@NotNull @Min(0) @Max(1_000_000) Integer stock,
                               @NotNull @Min(0) Long expectedStock) {}
     public record PeerCartItem(long menuId,int quantity) {}

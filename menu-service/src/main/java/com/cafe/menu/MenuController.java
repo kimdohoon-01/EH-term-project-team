@@ -25,10 +25,13 @@ import java.util.List;
 class MenuController {
     private static final RowMapper<MenuItem> MENU = (row, index) -> new MenuItem(
             row.getLong("id"), row.getString("name"), row.getInt("price"),
-            row.getLong("stock"), row.getBoolean("active"), Category.valueOf(row.getString("category")));
+            row.getLong("stock"), row.getBoolean("active"), Category.valueOf(row.getString("category")),
+            row.getString("description"));
     private static final String SELECT_MENU = """
-            SELECT m.id, m.name, m.price, m.stock, m.active, COALESCE(c.category, 'MENU') AS category
+            SELECT m.id, m.name, m.price, m.stock, m.active, COALESCE(c.category, 'MENU') AS category,
+                COALESCE(d.description, '') AS description
             FROM menu_items m LEFT JOIN menu_item_categories c ON c.menu_id = m.id
+            LEFT JOIN menu_item_descriptions d ON d.menu_id = m.id
             """;
 
     private final JdbcClient db;
@@ -79,6 +82,10 @@ class MenuController {
             if (request.category() != null && request.category() != Category.MENU) {
                 db.sql("INSERT INTO menu_item_categories (menu_id, category) VALUES (:id, :category)")
                         .param("id", id).param("category", request.category().name()).update();
+            }
+            if (request.description() != null && !request.description().isBlank()) {
+                db.sql("INSERT INTO menu_item_descriptions (menu_id, description) VALUES (:id, :description)")
+                        .param("id", id).param("description", request.description().strip()).update();
             }
             return find(id);
         });
@@ -144,13 +151,14 @@ class MenuController {
 
     enum Category { COFFEE, NON_COFFEE, DESSERT, MENU }
 
-    record MenuItem(long id, String name, int price, long stock, boolean active, Category category) {}
+    record MenuItem(long id, String name, int price, long stock, boolean active, Category category, String description) {}
 
     record CreateMenu(
             @NotBlank @Size(max = 80) String name,
             @NotNull @Min(1) @Max(1_000_000) Integer price,
             @NotNull @Min(0) @Max(1_000_000) Integer stock,
-            Category category) {}
+            Category category,
+            @Size(max = 300) String description) {}
 
     record EditMenu(
             @NotBlank @Size(max = 80) String name,

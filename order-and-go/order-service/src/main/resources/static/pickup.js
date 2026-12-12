@@ -45,6 +45,8 @@ const formatPrice = new Intl.NumberFormat('ko-KR');
 
 let orders = [];
 let currentView = 'pickup';
+let refreshPending = false;
+let lastMenuSnapshot = '';
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -63,7 +65,7 @@ function setBusy(busy) {
   logoutButton.disabled = busy;
   panelContainer.setAttribute('aria-busy', String(busy));
   for (const tab of tabs) tab.disabled = busy;
-  for (const control of panelContainer.querySelectorAll('button, input, select')) control.disabled = busy;
+  for (const control of panelContainer.querySelectorAll('button, input, select, textarea')) control.disabled = busy;
 }
 
 async function request(path, options = {}) {
@@ -211,6 +213,7 @@ function menuRow(menu) {
   const detailsText = [categoryLabels[menu.category] ?? '미분류', formatPrice.format(menu.price) + '원', '현재 재고 ' + menu.stock + '개'];
   if (menu.active === false) detailsText.push('판매 중지');
   details.append(element('h4', '', menu.name), element('p', '', detailsText.join(' · ')));
+  if(menu.description)details.append(element('p','staff-menu-description',menu.description));
 
   const stockForm = element('form', 'staff-stock-form');
   const label = element('label', '', '새 재고 (개)');
@@ -228,6 +231,12 @@ function menuRow(menu) {
   const submit = element('button', 'button outline', '재고 저장');
   submit.type = 'submit';
   stockForm.append(label, submit);
+  if (menu.active !== false) {
+    const archive = element('button', 'button outline', '판매 중지');
+    archive.type = 'button';
+    archive.addEventListener('click', () => removeMenu(menu));
+    stockForm.append(archive);
+  }
   stockForm.addEventListener('submit', event => {
     event.preventDefault();
     updateStock(menu, amount.valueAsNumber, row);
@@ -239,9 +248,25 @@ function menuRow(menu) {
 
 async function loadMenus() {
   const menus = await request('/menus');
+  lastMenuSnapshot = JSON.stringify(menus);
   menuList.replaceChildren(element('h3', '', '등록된 메뉴'), ...(menus.length
     ? menus.map(menuRow)
     : [element('p', 'pickup-empty', '등록된 메뉴가 없어요.')]));
+}
+
+async function removeMenu(menu) {
+  if (!window.confirm(menu.name + '의 판매를 중지할까요? 기존 주문 기록은 유지됩니다.')) return;
+  setBusy(true);
+  showFeedback('판매를 중지하고 있어요.');
+  try {
+    await request('/menus/' + encodeURIComponent(menu.id), {method:'DELETE'});
+    await loadMenus();
+    showFeedback(menu.name + ' 판매를 중지했어요.');
+  } catch (error) {
+    reportError(error);
+  } finally {
+    setBusy(false);
+  }
 }
 
 async function updateStock(menu, stock, row) {
@@ -277,6 +302,16 @@ async function updateStock(menu, stock, row) {
   }
 }
 
+byId('generate-menu-description').addEventListener('click',async()=>{
+  const name=menuForm.elements.name.value.trim(),category=menuForm.elements.category.value;
+  if(!name||!category){showFeedback('메뉴 이름과 카테고리를 먼저 입력해 주세요.',true);return;}
+  setBusy(true);showFeedback('Gemma가 소개 문구를 생성하고 있어요…');
+  try{
+    const result=await request('/ai',jsonRequest('POST',{mode:'DESCRIPTION',name,category}));
+    byId('new-menu-description').value=result.answer.slice(0,300);
+    showFeedback('소개 문구를 생성했어요. 확인 후 메뉴를 등록하세요.');
+  }catch(error){reportError(error);}finally{setBusy(false);}
+});
 menuForm.addEventListener('submit', async event => {
   event.preventDefault();
   const values = new FormData(menuForm);
@@ -284,7 +319,8 @@ menuForm.addEventListener('submit', async event => {
     name: values.get('name').trim(),
     category: values.get('category'),
     price: Number(values.get('price')),
-    stock: Number(values.get('stock'))
+    stock: Number(values.get('stock')),
+    description: values.get('description').trim()
   };
   if (!menu.name) {
     showFeedback('메뉴 이름을 입력해 주세요.', true);
@@ -318,8 +354,72 @@ async function loadOrders() {
 const views = {
   pickup: {section: byId('pickup-queue'), load: loadOrders},
   menus: {section: byId('staff-menus'), load: loadMenus},
-  history: {section: byId('staff-history'), load: loadHistory}
+  history: {section: byId('staff-history'), load: loadHistory},
+  ai: {section: byId('staff-ai'), load: async () => {await request('/session');refreshStaffAiStatus();}}
 };
+
+let staffAiMode='STOCK',staffAiBusy=false;
+const staffAiText={
+  STOCK:['현재 재고와 최근 30일 확정 주문을 분석합니다.','재고 분석하기'],
+  SALES:['최근 30일 확정 결제 기준 (모의·테스트 결제).','매출 분석하기'],
+  DESCRIPTION:['메뉴 이름을 기반으로 소개 문구를 생성합니다.','문구 생성하기']
+};
+async function refreshStaffAiStatus(){
+  const badge=byId('staff-ai-status');
+  try{
+    const response=await fetch('/shop/api/ai/status',{cache:'no-store'});
+    const status=await response.json();
+    badge.textContent=status.ready?'Gemma 3 · 연결됨':status.configured?'Gemma 준비 중':'Gemma 연결 안 됨';
+    badge.classList.toggle('ready',status.ready);
+    byId('staff-ai-submit').disabled=staffAiBusy||!status.ready;
+  }catch{
+    badge.textContent='Gemma 연결 안 됨';badge.classList.remove('ready');byId('staff-ai-submit').disabled=true;
+  }
+}
+document.querySelectorAll('[data-staff-ai]').forEach(button=>button.addEventListener('click',()=>{
+  staffAiMode=button.dataset.staffAi;
+  document.querySelectorAll('[data-staff-ai]').forEach(b=>{
+    const selected=b===button;b.classList.toggle('active',selected);b.setAttribute('aria-pressed',String(selected));
+  });
+  byId('staff-ai-hint').textContent=staffAiText[staffAiMode][0];
+  byId('staff-ai-submit').textContent=staffAiText[staffAiMode][1];
+  byId('staff-ai-description').hidden=staffAiMode!=='DESCRIPTION';
+  byId('staff-ai-name').required=staffAiMode==='DESCRIPTION';
+  byId('staff-ai-copy').hidden=true;
+}));
+byId('staff-ai-form').addEventListener('submit',async event=>{
+  event.preventDefault();if(staffAiBusy)return;
+  staffAiBusy=true;
+  byId('staff-ai-submit').disabled=true;
+  document.querySelectorAll('[data-staff-ai]').forEach(b=>b.disabled=true);
+  byId('staff-ai-facts').replaceChildren();byId('staff-ai-copy').hidden=true;
+  byId('staff-ai-answer').textContent='Gemma가 분석하고 있어요…';
+  byId('staff-ai-meta').textContent='데이터 확인 중';
+  try{
+    const result=await request('/ai',jsonRequest('POST',{mode:staffAiMode,
+      name:staffAiMode==='DESCRIPTION'?byId('staff-ai-name').value:null,
+      category:staffAiMode==='DESCRIPTION'?byId('staff-ai-category').value:null,
+      message:byId('staff-ai-tone').value}));
+    byId('staff-ai-answer').textContent=result.answer;
+    byId('staff-ai-meta').textContent=result.model+' · 실제 생성 답변';
+    byId('staff-ai-facts').replaceChildren(...result.facts.map(f=>{
+      const card=element('div','ai-fact');card.append(element('span','',f.label),element('strong','',f.value));return card;
+    }));
+    byId('staff-ai-copy').hidden=staffAiMode!=='DESCRIPTION';
+  }catch(error){byId('staff-ai-answer').textContent=error.message;byId('staff-ai-meta').textContent='답변을 받지 못했어요.';if(error.status===401||error.status===403)reportError(error);}
+  finally{
+    staffAiBusy=false;document.querySelectorAll('[data-staff-ai]').forEach(b=>b.disabled=false);refreshStaffAiStatus();
+  }
+});
+byId('staff-ai-copy').addEventListener('click',async()=>{
+  try{await navigator.clipboard.writeText(byId('staff-ai-answer').textContent);showFeedback('소개 문구를 복사했어요.');}
+  catch{showFeedback('문구를 선택해서 복사해 주세요.');}
+});
+
+function staffViewFromUrl() {
+  const view = new URL(location.href).searchParams.get('view');
+  return Object.hasOwn(views, view) ? view : 'pickup';
+}
 
 async function loadView(view = currentView) {
   currentView = view;
@@ -345,7 +445,17 @@ async function loadView(view = currentView) {
   }
 }
 
-for (const tab of tabs) tab.addEventListener('click', () => loadView(tab.dataset.staffView));
+function navigateView(view) {
+  const page = new URL(location.href);
+  if (staffViewFromUrl() !== view) {
+    if (view === 'pickup') page.searchParams.delete('view'); else page.searchParams.set('view', view);
+    history.pushState(null, '', page);
+  }
+  loadView(view);
+}
+
+for (const tab of tabs) tab.addEventListener('click', () => navigateView(tab.dataset.staffView));
+window.addEventListener('popstate', () => loadView(staffViewFromUrl()));
 refreshButton.addEventListener('click', () => loadView());
 logoutButton.addEventListener('click', async () => {
   setBusy(true);
@@ -359,4 +469,32 @@ logoutButton.addEventListener('click', async () => {
   }
 });
 
-loadView();
+// Menu updates are shared with the customer screen. Do not replace a stock field
+// while an administrator is editing it; the next poll catches the change.
+async function refreshMenuIfIdle() {
+  if (refreshPending || currentView !== 'menus' || panelContainer.hidden || document.hidden ||
+      panelContainer.getAttribute('aria-busy') === 'true' ||
+      menuList.contains(document.activeElement)) return;
+  refreshPending = true;
+  try {
+    const menus = await request('/menus');
+    if (currentView !== 'menus' || panelContainer.hidden ||
+        panelContainer.getAttribute('aria-busy') === 'true' ||
+        menuList.contains(document.activeElement)) return;
+    const snapshot = JSON.stringify(menus);
+    if (snapshot !== lastMenuSnapshot) {
+      lastMenuSnapshot = snapshot;
+      menuList.replaceChildren(element('h3', '', '등록된 메뉴'), ...(menus.length
+        ? menus.map(menuRow) : [element('p', 'pickup-empty', '등록된 메뉴가 없어요.')]));
+    }
+  } catch (error) {
+    if (error.status === 401 || error.status === 403) reportError(error);
+  } finally {
+    refreshPending = false;
+  }
+}
+const staffMenuEvents = typeof EventSource === 'function' ? new EventSource('/api/menus/events') : null;
+staffMenuEvents?.addEventListener('menu-changed', refreshMenuIfIdle);
+setInterval(refreshMenuIfIdle, 5000);
+setInterval(()=>{if(currentView==='ai'&&!panelContainer.hidden&&!document.hidden&&!staffAiBusy)refreshStaffAiStatus();},5000);
+loadView(staffViewFromUrl());

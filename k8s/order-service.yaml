@@ -80,6 +80,10 @@ spec:
               value: http://notification-service:8080
             - name: APP_ALLOW_TEST_PAYMENT
               value: "true"
+            - name: APP_GEMMA_URL
+              value: http://gemma-ai:8080
+            - name: APP_GEMMA_MODEL
+              value: gemma3:4b
           startupProbe:
             httpGet:
               path: /actuator/health

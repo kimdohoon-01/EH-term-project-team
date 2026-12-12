@@ -14,6 +14,7 @@ resources:
   - order-service.yaml
   - notification-service.yaml
   - cafe-gateway.yaml
+  - gemma-ai.yaml
 configMapGenerator:
   - name: cafe-gateway
     files:
